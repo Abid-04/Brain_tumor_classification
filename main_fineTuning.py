@@ -6,6 +6,7 @@ from torchvision.models import resnet18
 from torchvision import transforms, datasets
 
 
+#Choosing mps gpu if available since it is faster than normal cpu
 device = torch.device(
     "mps" if torch.backends.mps.is_available() else "cpu"
 )
@@ -39,6 +40,7 @@ model = model.to(device)
 loss_func = nn.CrossEntropyLoss()
 
 
+#since we unfreezed layer 4 and final layer, now we train both with images
 optimizer = torch.optim.Adam(
     list(model.layer4.parameters()) + list(model.fc.parameters()),
     lr=0.0001
@@ -57,6 +59,7 @@ transform = transforms.Compose([
 ])
 
 
+#accessing training images for training
 train_dataset = datasets.ImageFolder(
     root="/Users/abid/Python/brain_tumor_classifier/train_test_images/Training",
     transform=transform
@@ -85,6 +88,8 @@ patience = 5
 epochs_without_improvement = 0
 
 
+
+#Layer 4 and final layer get trained here
 for epoch in range(30):
 
     model.train()
