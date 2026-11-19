@@ -83,6 +83,8 @@ val_dataloader = DataLoader(
 )
 
 
+#Higher epochs dont always find the lowest value for loss, so we decide that if the higher epochs keep giving-
+#higher losses than the previous ones, then we will stop the process and choose the lowest loss´s epoch.
 best_val_loss = float("inf")
 patience = 5
 epochs_without_improvement = 0
