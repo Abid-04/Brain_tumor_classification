@@ -2,7 +2,7 @@
 
 A ResNet-18 that classifies brain MRI slices into **glioma**, **meningioma**, **pituitary tumor** or **no tumor**. Grad-CAM heatmaps show which parts of the scan each prediction is based on.
 
-**[▶ Try the live demo](https://huggingface.co/spaces/Abid-04/brain-tumor-classifier)**. It runs entirely in your browser, so your image never leaves your device.
+**[▶ Try the live demo](https://huggingface.co/spaces/Abid-04/brain_tumor_classifier_)**. It runs entirely in your browser, so your image never leaves your device.
 
 ![Screenshot of the web demo](docs/screenshot.png)
 
