@@ -32,7 +32,7 @@ Evaluated on the held-out test set with `test.py`:
 
 | Metric | Value |
 |---|---|
-| Test accuracy | XX.XX% |
+| Test accuracy | 91.00% |
 
 <!-- Paste the classification report and confusion matrix from test.py here -->
 ![Confusion matrix](docs/confusion_matrix.png)
