@@ -31,7 +31,7 @@ cam = GradCAM(
     target_layers=target_layer
 )
 
-image_path = "/Users/abid/Python/brain_tumor_classifier/train_test_images/Testing/image.webp"
+image_path = "train_test_images/Testing/pituitary/Te-pi_5.jpg"
 original_image = Image.open(image_path).convert("RGB")
 
 transform = transforms.Compose([

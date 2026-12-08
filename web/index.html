@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brain Tumor MRI Classifier</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.min.js"></script>
+<style>
+  :root {
+    --lightbox: #e6ecef;   /* page: the backlit viewing box */
+    --film: #142029;       /* viewer: the film itself */
+    --film-edge: #24333e;
+    --ink: #13222b;
+    --muted: #52626d;
+    --rule: #c9d3d9;
+    --steel: #2f6584;      /* actions */
+    --marker: #f0b429;     /* radiologist's annotation yellow: selection only */
+    --radius-lg: 18px;
+    --radius-sm: 8px;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--lightbox); color: var(--ink);
+    font-family: "Archivo", system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 17px; line-height: 1.55; font-variation-settings: "wdth" 100;
+  }
+  a { color: var(--steel); }
+  :focus-visible { outline: 3px solid var(--marker); outline-offset: 3px; }
+  main { max-width: 1180px; margin: 0 auto; padding: 40px 24px 64px; }
+
+  /* Header */
+  header { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 24px; margin-bottom: 28px; }
+  h1 {
+    margin: 0; font-size: clamp(38px, 6vw, 72px); line-height: .92; letter-spacing: -.02em;
+    font-weight: 800; font-variation-settings: "wdth" 66;
+  }
+  .lede { margin: 14px 0 0; max-width: 58ch; color: var(--muted); }
+  .privacy { font-size: 14px; color: var(--muted); max-width: 26ch; text-align: right; }
+  @media (max-width: 720px) { header { grid-template-columns: 1fr; } .privacy { text-align: left; max-width: none; } }
+
+  /* Viewer + readout */
+  .stage { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 0;
+           background: var(--film); border-radius: var(--radius-lg); overflow: hidden;
+           box-shadow: 0 30px 60px -30px rgba(19, 34, 43, .55); }
+  @media (max-width: 900px) { .stage { grid-template-columns: 1fr; } }
+  .viewer { padding: 22px; color: #dbe5ea; border-right: 1px solid var(--film-edge); }
+  @media (max-width: 900px) { .viewer { border-right: 0; border-bottom: 1px solid var(--film-edge); } }
+
+  .plate { position: relative; aspect-ratio: 1; width: 100%; max-width: 560px; margin: 0 auto;
+           border-radius: 6px; overflow: hidden; background: #000; touch-action: none; user-select: none; }
+  .plate canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: auto; }
+  #heat { clip-path: inset(0 0 0 var(--cut, 50%)); opacity: var(--alpha, .55); }
+  .sweep { position: absolute; left: 0; right: 0; height: 30%; top: -30%; pointer-events: none;
+           background: linear-gradient(180deg, transparent, rgba(240, 180, 41, .22) 85%, rgba(240, 180, 41, .9));
+           opacity: 0; }
+  .sweep.run { animation: sweep 900ms cubic-bezier(.4, .1, .3, 1) forwards; }
+  @keyframes sweep { 0% { top: -30%; opacity: 1; } 90% { opacity: 1; } 100% { top: 100%; opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .sweep.run { animation: none; } .fill { transition: none !important; } }
+
+  .handle { position: absolute; top: 0; bottom: 0; left: var(--cut, 50%); width: 0; pointer-events: none; }
+  .handle::before { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: var(--marker); }
+  .knob { position: absolute; top: 50%; left: 0; transform: translate(-50%, -50%); width: 38px; height: 38px;
+          border-radius: 50%; background: var(--marker); color: var(--film); display: grid; place-items: center;
+          font-weight: 800; font-size: 15px; box-shadow: 0 2px 10px rgba(0, 0, 0, .4); }
+  .tag { position: absolute; top: 12px; font-size: 13px; padding: 3px 9px; border-radius: 99px;
+         background: rgba(20, 32, 41, .78); color: #e7eef2; pointer-events: none; }
+  .tag.l { left: 12px; } .tag.r { right: 12px; }
+
+  .empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+           gap: 10px; text-align: center; padding: 24px; cursor: pointer; border: 2px dashed #3a4c58; border-radius: 6px;
+           background: radial-gradient(circle at 50% 45%, #1c2b35, #0d161c 70%); transition: border-color .15s, background .15s; }
+  .empty.over { border-color: var(--marker); background: #1d2c36; }
+  .empty svg { width: 76px; height: 76px; opacity: .8; }
+  .empty strong { font-size: 20px; color: #f1f5f7; font-variation-settings: "wdth" 85; }
+  .empty span { color: #93a5b0; font-size: 15px; }
+  .btn { font: inherit; font-weight: 650; font-size: 15px; border: 0; border-radius: var(--radius-sm); padding: 10px 16px;
+         cursor: pointer; background: #e7eef2; color: var(--film); }
+  .btn.ghost { background: transparent; color: #cfdbe2; border: 1px solid #3a4c58; }
+  .btn:hover { filter: brightness(1.08); }
+
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; margin-top: 16px; font-size: 14px; color: #aebdc6; }
+  .controls label { display: flex; align-items: center; gap: 10px; }
+  input[type=range] { accent-color: var(--marker); width: 140px; }
+  .scale { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+  .scale i { display: block; width: 110px; height: 8px; border-radius: 99px;
+             background: linear-gradient(90deg, #00007f, #0000ff, #00ffff, #ffff00, #ff0000, #7f0000); }
+
+  #status { margin-top: 14px; font-size: 14px; color: #93a5b0; min-height: 22px; }
+  .bar-load { height: 3px; background: #24333e; border-radius: 99px; overflow: hidden; margin-top: 6px; }
+  .bar-load div { height: 100%; width: 0; background: var(--marker); transition: width .2s; }
+
+  .readout { padding: 28px 28px 26px; background: #f7f9fa; display: flex; flex-direction: column; }
+  .readout .wait { color: var(--muted); margin: auto 0; max-width: 34ch; }
+  .verdict-label { font-size: 15px; color: var(--muted); margin: 0; }
+  .verdict { margin: 2px 0 0; font-size: clamp(40px, 5vw, 60px); line-height: .95; font-weight: 800;
+             letter-spacing: -.015em; font-variation-settings: "wdth" 70; }
+  .conf { margin: 8px 0 0; font-size: 18px; font-variant-numeric: tabular-nums; }
+  .conf b { font-weight: 750; }
+  .desc { margin: 14px 0 22px; color: #34444e; max-width: 46ch; }
+  .classes { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+  .classes li { border-bottom: 1px solid var(--rule); }
+  .classes button { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 9.5em 1fr 4em;
+                    align-items: center; gap: 12px; padding: 11px 6px; cursor: pointer; font-size: 16px; }
+  .classes button:focus-visible { outline: 3px solid var(--marker); outline-offset: -3px; }
+  .classes button:hover { background: #eef2f4; }
+  .classes button[aria-pressed=true] { background: #fff4d6; }
+  .classes button[aria-pressed=true] .name::after { content: " · shown"; color: #9a6b00; font-size: 13px; }
+  .track { height: 8px; background: #e1e7ea; border-radius: 99px; overflow: hidden; }
+  .fill { height: 100%; width: 0; background: var(--steel); border-radius: 99px; transition: width .6s cubic-bezier(.3, .7, .2, 1); }
+  .classes .pct { text-align: right; font-variant-numeric: tabular-nums; }
+  .hint { font-size: 14px; color: var(--muted); margin: 10px 0 0; }
+  .note { margin-top: 18px; padding: 12px 14px; border-radius: var(--radius-sm); background: #fff4d6; color: #6b4a00; font-size: 15px; }
+
+  /* Pipeline */
+  section.how { margin-top: 64px; }
+  h2 { font-size: clamp(28px, 3.4vw, 40px); line-height: 1; margin: 0 0 8px; font-weight: 800;
+       font-variation-settings: "wdth" 72; letter-spacing: -.01em; }
+  .how > p { margin: 0 0 26px; color: var(--muted); max-width: 64ch; }
+  .steps { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; counter-reset: s; }
+  @media (max-width: 900px) { .steps { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 520px) { .steps { gap: 14px; } .steps p { font-size: 14px; } }
+  .steps li { counter-increment: s; }
+  .thumb { position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--film); }
+  .thumb canvas { width: 100%; height: 100%; display: block; }
+  .thumb.pix canvas { image-rendering: pixelated; }
+  .thumb .ph { position: absolute; inset: 0; display: grid; place-items: center; color: #5f7480; font-size: 14px; text-align: center; padding: 12px; }
+  .steps h3 { margin: 12px 0 4px; font-size: 18px; font-weight: 750; font-variation-settings: "wdth" 85; }
+  .steps h3::before { content: counter(s) "  "; color: var(--steel); }
+  .steps p { margin: 0; font-size: 15px; color: #3c4c56; }
+
+  .training { margin-top: 44px; display: grid; grid-template-columns: 1fr 1fr; gap: 28px; border-top: 1px solid var(--rule); padding-top: 26px; }
+  @media (max-width: 720px) { .training { grid-template-columns: 1fr; } }
+  .training h3 { margin: 0 0 6px; font-size: 20px; font-variation-settings: "wdth" 85; }
+  .training p { margin: 0; color: #3c4c56; font-size: 16px; max-width: 52ch; }
+
+  footer { margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 15px; max-width: 80ch; }
+  footer strong { color: var(--ink); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Brain Tumor<br>MRI Classifier</h1>
+      <p class="lede">Drop in a brain MRI slice. A fine-tuned ResNet-18 sorts it into one of four classes, and a heatmap shows which parts of the scan drove that decision.</p>
+    </div>
+    <p class="privacy">The model runs in your browser. Your image never leaves your device.</p>
+  </header>
+
+  <div class="stage">
+    <div class="viewer">
+      <div class="plate" id="plate">
+        <canvas id="orig" width="224" height="224"></canvas>
+        <canvas id="heat" width="224" height="224"></canvas>
+        <div class="sweep" id="sweep"></div>
+        <span class="tag l hidden" id="tagL">Scan</span>
+        <span class="tag r hidden" id="tagR">Heatmap</span>
+        <div class="handle hidden" id="handle"><div class="knob" aria-hidden="true">⇆</div></div>
+        <div class="empty" id="drop" tabindex="0" role="button" aria-label="Choose an MRI image">
+          <svg viewBox="0 0 80 80" fill="none" stroke="#8fa3af" stroke-width="2" aria-hidden="true">
+            <ellipse cx="40" cy="41" rx="27" ry="31"/><path d="M40 12v58M24 28c6 3 10 3 16 0M56 28c-6 3-10 3-16 0M22 46c6-3 12-3 18 0M58 46c-6-3-12-3-18 0"/>
+          </svg>
+          <strong>Drop an MRI image here</strong>
+          <span>or click to choose a JPG, PNG or WebP file</span>
+        </div>
+      </div>
+      <input id="file" type="file" accept="image/*" class="hidden">
+      <div class="controls hidden" id="controls">
+        <label>Compare <input type="range" id="cut" min="0" max="100" value="50" aria-label="Compare scan and heatmap"></label>
+        <label>Heatmap strength <input type="range" id="alpha" min="0" max="100" value="55"></label>
+        <button class="btn ghost" id="again" type="button">Choose another image</button>
+        <span class="scale">Weak <i></i> Strong</span>
+      </div>
+      <div id="status" role="status">Loading the model…</div>
+      <div class="bar-load" id="loadWrap"><div id="loadBar"></div></div>
+    </div>
+
+    <div class="readout" id="readout">
+      <p class="wait" id="wait">The prediction appears here. Drag the yellow handle across the scan to compare it with the heatmap.</p>
+      <div id="result" class="hidden">
+        <p class="verdict-label">The model's answer</p>
+        <p class="verdict" id="verdict"></p>
+        <p class="conf" id="conf"></p>
+        <p class="desc" id="desc"></p>
+        <ul class="classes" id="classes"></ul>
+        <p class="hint">Choose a class to see where the model found evidence for it.</p>
+        <div class="note hidden" id="low"><strong>Low confidence.</strong> No class is a clear winner, so treat this answer with extra caution.</div>
+      </div>
+    </div>
+  </div>
+
+  <section class="how" aria-labelledby="howTitle">
+    <h2 id="howTitle">What happens to your image</h2>
+    <p>These four steps use the image you add above, so you can follow it through the model.</p>
+    <ol class="steps">
+      <li><div class="thumb"><canvas id="s1" width="224" height="224"></canvas><div class="ph" id="p1">Your image</div></div>
+        <h3>Prepare</h3><p>The scan is converted to grayscale and resized to 224 × 224 pixels, exactly as in training.</p></li>
+      <li><div class="thumb pix"><canvas id="s2" width="7" height="7"></canvas><div class="ph" id="p2">Feature grid</div></div>
+        <h3>Extract features</h3><p>ResNet-18's layers shrink the image to a 7 × 7 grid of 512 learned features. Shown here: how strongly each cell points to the predicted class.</p></li>
+      <li><div class="thumb"><canvas id="s3" width="224" height="224"></canvas><div class="ph" id="p3">Heatmap</div></div>
+        <h3>Explain</h3><p>That grid is scaled back up to the image's size and coloured, which gives the Grad-CAM heatmap.</p></li>
+      <li><div class="thumb"><canvas id="s4" width="224" height="224"></canvas><div class="ph" id="p4">Overlay</div></div>
+        <h3>Compare</h3><p>Laid over the scan, the heatmap shows whether the model looked at the lesion or at something irrelevant.</p></li>
+    </ol>
+
+    <div class="training">
+      <div><h3>How the model was trained</h3>
+        <p>The model is a ResNet-18 pretrained on ImageNet. First, its backbone was frozen and only a new four-class output layer was trained. Then the last residual block was unfrozen and fine-tuned at a lower learning rate, with early stopping on validation loss.</p></div>
+      <div><h3>Reading the heatmap</h3>
+        <p>Red and yellow areas affected the answer most; blue areas had little effect. If the warm area sits on the lesion, the model is probably using sensible features. If it sits on the skull, the background or text in the image, be skeptical. The method is <a href="https://arxiv.org/abs/1610.02391" target="_blank" rel="noopener">Grad-CAM</a>.</p></div>
+    </div>
+  </section>
+
+  <footer>
+    <strong>This is an educational project, not a medical device.</strong> It has not been clinically validated and must not be used for diagnosis. It only knows four categories (glioma, meningioma, pituitary tumor and no tumor) and will give an answer for any image, including images that are not brain MRIs.
+  </footer>
+</main>
+
+<script>
+const CLASSES = ["glioma", "meningioma", "notumor", "pituitary"];
+const PRETTY = { glioma: "Glioma", meningioma: "Meningioma", notumor: "No tumor", pituitary: "Pituitary tumor" };
+const DESC = {
+  glioma: "Gliomas grow from glial cells, the cells that support neurons. They usually sit inside the brain tissue itself.",
+  meningioma: "Meningiomas grow from the meninges, the membranes around the brain. They often appear at the brain's outer edge.",
+  notumor: "The model did not find patterns it associates with the three tumor types it was trained on.",
+  pituitary: "Pituitary tumors form in the pituitary gland at the base of the brain, near the center on many slices."
+};
+const MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225], S = 224, N = 7;
+const $ = id => document.getElementById(id);
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let session = null, gray = null, cams = null, probs = null, best = 0, pending = null;
+
+ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
+
+async function loadModel() {
+  try {
+    const res = await fetch("model.onnx");
+    if (!res.ok) throw new Error("the server answered " + res.status);
+    const total = +res.headers.get("Content-Length") || 0, reader = res.body.getReader(), parts = [];
+    let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value); got += value.length;
+      if (total) { $("loadBar").style.width = (100 * got / total) + "%";
+        $("status").textContent = `Loading the model: ${(got / 1e6).toFixed(0)} of ${(total / 1e6).toFixed(0)} MB`; }
+    }
+    const buf = new Uint8Array(got); let o = 0;
+    for (const p of parts) { buf.set(p, o); o += p.length; }
+    session = await ort.InferenceSession.create(buf, { executionProviders: ["wasm"] });
+    $("loadWrap").classList.add("hidden");
+    $("status").textContent = "Model ready.";
+    if (pending) handleFile(pending);
+  } catch (e) {
+    $("status").textContent = "The model didn't load (" + e.message + "). Reload the page to try again.";
+  }
+}
+
+function handleFile(file) {
+  if (!file || !file.type.startsWith("image/")) { $("status").textContent = "That file isn't an image. Choose a JPG, PNG or WebP file."; return; }
+  if (!session) { pending = file; $("status").textContent = "Image received. It will be analyzed as soon as the model has loaded."; return; }
+  const img = new Image();
+  img.onload = () => { analyze(img); URL.revokeObjectURL(img.src); };
+  img.onerror = () => { $("status").textContent = "This image couldn't be opened. Try a JPG or PNG file."; };
+  img.src = URL.createObjectURL(file);
+}
+
+async function analyze(img) {
+  $("status").textContent = "Analyzing…";
+  const c = document.createElement("canvas"); c.width = c.height = S;
+  const ctx = c.getContext("2d"); ctx.imageSmoothingQuality = "high"; ctx.drawImage(img, 0, 0, S, S);
+  const px = ctx.getImageData(0, 0, S, S).data;
+  gray = new Float32Array(S * S);
+  for (let i = 0; i < S * S; i++) gray[i] = (0.299 * px[4*i] + 0.587 * px[4*i+1] + 0.114 * px[4*i+2]) / 255;
+  const input = new Float32Array(3 * S * S);
+  for (let ch = 0; ch < 3; ch++) for (let i = 0; i < S * S; i++) input[ch*S*S + i] = (gray[i] - MEAN[ch]) / STD[ch];
+
+  const out = await session.run({ input: new ort.Tensor("float32", input, [1, 3, S, S]) });
+  probs = Array.from(out.probs.data); cams = out.cams.data;
+  best = probs.indexOf(Math.max(...probs));
+
+  paintGray($("orig")); paintGray($("s1"));
+  $("drop").classList.add("hidden");
+  ["tagL", "tagR", "handle", "controls"].forEach(id => $(id).classList.remove("hidden"));
+  ["p1", "p2", "p3", "p4"].forEach(id => $(id).classList.add("hidden"));
+  showReadout();
+  select(best);
+  if (!reduceMotion) { const sw = $("sweep"); sw.classList.remove("run"); void sw.offsetWidth; sw.classList.add("run"); }
+  $("status").textContent = `Analyzed. The model's answer is ${PRETTY[CLASSES[best]]}.`;
+}
+
+function paintGray(cv) {
+  const ctx = cv.getContext("2d"), im = ctx.createImageData(S, S);
+  for (let i = 0; i < S * S; i++) { const v = gray[i] * 255; im.data[4*i] = im.data[4*i+1] = im.data[4*i+2] = v; im.data[4*i+3] = 255; }
+  ctx.putImageData(im, 0, 0);
+}
+
+function rawCam(k) { return cams.slice(k * N * N, (k + 1) * N * N); }
+
+function upsample(src) {  // bilinear 7x7 -> 224x224 with half-pixel centers, then min-max scale
+  const out = new Float32Array(S * S), sc = N / S;
+  for (let y = 0; y < S; y++) {
+    const sy = Math.min(Math.max((y + .5) * sc - .5, 0), N - 1), y0 = Math.floor(sy), y1 = Math.min(y0 + 1, N - 1), fy = sy - y0;
+    for (let x = 0; x < S; x++) {
+      const sx = Math.min(Math.max((x + .5) * sc - .5, 0), N - 1), x0 = Math.floor(sx), x1 = Math.min(x0 + 1, N - 1), fx = sx - x0;
+      out[y*S + x] = (src[y0*N+x0] * (1-fx) + src[y0*N+x1] * fx) * (1-fy) + (src[y1*N+x0] * (1-fx) + src[y1*N+x1] * fx) * fy;
+    }
+  }
+  return minmax(out);
+}
+function minmax(a) {
+  let mn = Infinity, mx = -Infinity; for (const v of a) { if (v < mn) mn = v; if (v > mx) mx = v; }
+  const r = mx - mn + 1e-7; return a.map(v => (v - mn) / r);
+}
+function jet(v) { const f = t => Math.min(Math.max(t, 0), 1);
+  return [f(1.5 - Math.abs(4*v - 3)), f(1.5 - Math.abs(4*v - 2)), f(1.5 - Math.abs(4*v - 1))]; }
+
+function paintMap(cv, map, size) {
+  const ctx = cv.getContext("2d"), im = ctx.createImageData(size, size);
+  for (let i = 0; i < size * size; i++) { const [r, g, b] = jet(map[i]);
+    im.data[4*i] = r * 255; im.data[4*i+1] = g * 255; im.data[4*i+2] = b * 255; im.data[4*i+3] = 255; }
+  ctx.putImageData(im, 0, 0);
+}
+function paintOverlay(cv, map) {  // same blend as pytorch_grad_cam's show_cam_on_image
+  const mix = new Float32Array(3 * S * S); let mx = 0;
+  for (let i = 0; i < S * S; i++) { const c = jet(Math.round(map[i] * 255) / 255);
+    for (let j = 0; j < 3; j++) { mix[3*i+j] = .5 * c[j] + .5 * gray[i]; if (mix[3*i+j] > mx) mx = mix[3*i+j]; } }
+  const ctx = cv.getContext("2d"), im = ctx.createImageData(S, S);
+  for (let i = 0; i < S * S; i++) { for (let j = 0; j < 3; j++) im.data[4*i+j] = 255 * mix[3*i+j] / mx; im.data[4*i+3] = 255; }
+  ctx.putImageData(im, 0, 0);
+}
+
+function select(k) {
+  const map = upsample(rawCam(k));
+  paintMap($("heat"), map, S);
+  paintMap($("s2"), minmax(rawCam(k)), N);
+  paintMap($("s3"), map, S);
+  paintOverlay($("s4"), map);
+  $("tagR").textContent = "Heatmap: " + PRETTY[CLASSES[k]];
+  document.querySelectorAll(".classes button").forEach((b, i) => b.setAttribute("aria-pressed", i === k));
+}
+
+function showReadout() {
+  $("wait").classList.add("hidden"); $("result").classList.remove("hidden");
+  const name = CLASSES[best];
+  $("verdict").textContent = PRETTY[name];
+  $("conf").innerHTML = `<b>${(probs[best] * 100).toFixed(1)}%</b> confident`;
+  $("desc").textContent = DESC[name];
+  $("low").classList.toggle("hidden", probs[best] >= .6);
+  const ul = $("classes"); ul.innerHTML = "";
+  CLASSES.forEach((c, i) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<button type="button" aria-pressed="false"><span class="name">${PRETTY[c]}</span>
+      <span class="track"><span class="fill" style="display:block"></span></span><span class="pct">${(probs[i] * 100).toFixed(1)}%</span></button>`;
+    li.querySelector("button").onclick = () => select(i);
+    ul.appendChild(li);
+    requestAnimationFrame(() => requestAnimationFrame(() => li.querySelector(".fill").style.width = probs[i] * 100 + "%"));
+  });
+}
+
+// Compare handle: drag on the plate, or use the slider
+const plate = $("plate");
+function setCut(pct) { pct = Math.min(Math.max(pct, 0), 100); plate.style.setProperty("--cut", pct + "%"); $("cut").value = pct; }
+let dragging = false;
+plate.addEventListener("pointerdown", e => { if (!gray) return; dragging = true; plate.setPointerCapture(e.pointerId); move(e); });
+plate.addEventListener("pointermove", e => dragging && move(e));
+plate.addEventListener("pointerup", () => dragging = false);
+function move(e) { const r = plate.getBoundingClientRect(); setCut((e.clientX - r.left) / r.width * 100); }
+$("cut").oninput = e => setCut(+e.target.value);
+$("alpha").oninput = e => plate.style.setProperty("--alpha", e.target.value / 100);
+
+const drop = $("drop");
+drop.onclick = () => $("file").click();
+drop.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } };
+$("again").onclick = () => $("file").click();
+$("file").onchange = e => { handleFile(e.target.files[0]); e.target.value = ""; };
+["dragenter", "dragover"].forEach(t => plate.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(t => plate.addEventListener(t, e => { e.preventDefault(); drop.classList.remove("over"); }));
+plate.addEventListener("drop", e => handleFile(e.dataTransfer.files[0]));
+
+loadModel();
+</script>
+</body>
+</html>
